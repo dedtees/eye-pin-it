@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Eye Pin It</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #1a1a2e; color: #eee; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* Header — fixed at top so map can never cover it */
+    #header { background: #16213e; padding: 8px 14px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #0f3460; z-index: 1100; flex-shrink: 0; position: fixed; top: 0; left: 0; right: 0; height: 44px; }
+    #header h1 { font-size: 17px; font-weight: 600; white-space: nowrap; }
+    .count-badge { background: #e94560; border-radius: 12px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
+    #shareBtn { margin-left: auto; background: #e94560; color: #fff; border: none; border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    #shareBtn:active { transform: scale(0.96); }
+    #statusDot { width: 7px; height: 7px; border-radius: 50%; background: #4caf50; flex-shrink: 0; }
+
+    /* Location bar — fixed below header */
+    #locBar { background: #16213e; padding: 6px 12px; display: flex; gap: 6px; border-bottom: 1px solid #0f3460; z-index: 1100; flex-shrink: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; position: fixed; top: 44px; left: 0; right: 0; height: 40px; align-items: center; }
+    #locBar::-webkit-scrollbar { display: none; }
+    .loc-btn { background: #0f3460; color: #eee; border: 1px solid #1a3a6e; border-radius: 8px; padding: 6px 12px; font-size: 13px; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+    .loc-btn.active { background: #e94560; border-color: #e94560; color: #fff; }
+    .loc-btn.add { border-style: dashed; color: #8ab4f8; }
+    #searchInput { flex: 1; min-width: 120px; padding: 6px 10px; border-radius: 8px; border: 1px solid #1a3a6e; background: #1a1a2e; color: #eee; font-size: 13px; }
+    #searchInput:focus { outline: none; border-color: #e94560; }
+    #searchGo { background: #e94560; color: #fff; border: none; border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+
+    /* Search results — offset for fixed header */
+    #searchResults { position: fixed; top: 90px; left: 12px; right: 12px; max-width: 500px; margin: 0 auto; background: #16213e; border: 1px solid #0f3460; border-radius: 12px; z-index: 2000; display: none; max-height: 250px; overflow-y: auto; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+    #searchResults .result { padding: 10px 14px; border-bottom: 1px solid #0f3460; cursor: pointer; font-size: 13px; }
+    #searchResults .result:hover, #searchResults .result:active { background: #1a1a2e; }
+    #searchResults .result:last-child { border-bottom: none; }
+    #searchResults .result .name { font-weight: 600; }
+    #searchResults .result .addr { font-size: 11px; color: #aaa; margin-top: 2px; }
+
+    /* Map / Photo canvas area — starts below fixed header + locbar (84px total) */
+    #canvasArea { position: fixed; top: 84px; left: 0; right: 0; bottom: 0; overflow: hidden; }
+    #map { width: 100%; height: 100%; z-index: 1; position: absolute; top: 0; left: 0; }
+    .leaflet-container { background: #0a0a1a; }
+
+    /* Photo map overlay */
+    #photoMap { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; display: none; background: #0a0a1a; overflow: hidden; }
+    #photoMap img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+    #photoMap .photo-pin { position: absolute; font-size: 28px; cursor: grab; transform: translate(-50%, -100%); z-index: 10; user-select: none; -webkit-user-drag: none; filter: drop-shadow(2px 4px 6px rgba(0,0,0,0.6)); }
+    #photoMap .photo-pin.dragging { cursor: grabbing; z-index: 20; }
+    #photoMap .photo-pin .pin-label { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.8); color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 11px; white-space: nowrap; pointer-events: none; }
+    #photoMap .photo-pin .pin-delete { position: absolute; top: -10px; right: -10px; background: #e94560; color: #fff; border: none; border-radius: 50%; width: 24px; height: 24px; font-size: 14px; cursor: pointer; display: none; align-items: center; justify-content: center; font-weight: 700; }
+    #photoMap .photo-pin .pin-edit { position: absolute; top: -10px; left: -10px; background: #0f3460; color: #fff; border: none; border-radius: 50%; width: 24px; height: 24px; font-size: 11px; cursor: pointer; display: none; align-items: center; justify-content: center; }
+    #photoMap .photo-pin .pin-actions { display: contents; }
+    #photoMap .photo-pin.selected .pin-delete, #photoMap .photo-pin.selected .pin-edit { display: flex; }
+    #photoMap .photo-pin.selected { z-index: 15; }
+
+    /* Photo gallery navigation */
+    #photoNav { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: none; gap: 8px; z-index: 600; background: rgba(22,33,62,0.9); border-radius: 24px; padding: 6px 12px; align-items: center; }
+    #photoNav.show { display: flex; }
+    #photoNav .photo-dot { width: 10px; height: 10px; border-radius: 50%; background: #0f3460; cursor: pointer; flex-shrink: 0; }
+    #photoNav .photo-dot.active { background: #e94560; }
+    #photoNav .photo-label { font-size: 12px; color: #aaa; white-space: nowrap; margin: 0 4px; }
+    #photoNav .nav-arrow { background: none; border: none; color: #e94560; font-size: 20px; cursor: pointer; padding: 0 4px; }
+    #photoNav .nav-arrow:active { transform: scale(0.9); }
+
+    /* Map pins (Leaflet) */
+    .pin-icon { filter: drop-shadow(2px 4px 6px rgba(0,0,0,0.6)); }
+
+    /* Floating controls — left side */
+    #floatingControls { position: fixed; bottom: 16px; left: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 500; }
+    .float-btn { background: #16213e; border: 2px solid #e94560; border-radius: 50%; width: 44px; height: 44px; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; color: #e94560; }
+    .float-btn:active { transform: scale(0.92); }
+
+    /* Bottom panel for adding pins */
+    #addPanel { position: fixed; bottom: 0; left: 0; right: 0; background: #16213e; border-top: 2px solid #e94560; padding: 16px; z-index: 1001; transform: translateY(100%); transition: transform 0.3s ease; border-radius: 16px 16px 0 0; max-height: 85vh; overflow-y: auto; }
+    #addPanel.open { transform: translateY(0); }
+    #addPanel h3 { margin-bottom: 10px; font-size: 16px; }
+    #addPanel input { width: 100%; padding: 10px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #0f3460; background: #1a1a2e; color: #eee; font-size: 15px; }
+    #addPanel input:focus { outline: none; border-color: #e94560; }
+    #addPanel .btns { display: flex; gap: 10px; }
+    #addPanel .btns button { flex: 1; padding: 12px; border-radius: 8px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
+    #confirmAdd { background: #e94560; color: #fff; }
+    #cancelAdd { background: #0f3460; color: #eee; }
+    #photoPreview { width: 100%; max-height: 120px; object-fit: cover; border-radius: 8px; margin-bottom: 10px; display: none; }
+    #photoBtn { display: block; width: 100%; padding: 10px; margin-bottom: 10px; border-radius: 8px; border: 1px dashed #e94560; background: transparent; color: #e94560; font-size: 14px; font-weight: 600; cursor: pointer; text-align: center; }
+    #photoInput { display: none; }
+    #dropHint { background: rgba(233,69,96,0.15); border: 1px dashed #e94560; border-radius: 8px; padding: 8px; margin-bottom: 10px; font-size: 13px; text-align: center; color: #e94560; }
+
+    /* Mode toggle (map vs photo) */
+    #modeToggle { display: flex; gap: 6px; margin-bottom: 10px; }
+    #modeToggle button { flex: 1; padding: 8px; border-radius: 8px; border: 1px solid #0f3460; background: #1a1a2e; color: #eee; font-size: 13px; cursor: pointer; }
+    #modeToggle button.active { background: #0f3460; border-color: #e94560; color: #e94560; }
+
+    /* Upload photo for map background */
+    #uploadMapBtn { display: none; }
+    #mapPhotoInput { display: none; }
+
+    /* Delete confirmation modal */
+    #confirmModal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 3000; display: none; align-items: center; justify-content: center; }
+    #confirmModal .modal { background: #16213e; border-radius: 16px; padding: 24px; max-width: 340px; width: 90%; text-align: center; }
+    #confirmModal h3 { font-size: 18px; margin-bottom: 8px; }
+    #confirmModal p { font-size: 14px; color: #bbb; margin-bottom: 20px; }
+    #confirmModal .modal-btns { display: flex; gap: 10px; }
+    #confirmModal .modal-btns button { flex: 1; padding: 12px; border-radius: 8px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
+    #confirmDelete { background: #e94560; color: #fff; }
+    #confirmCancel { background: #0f3460; color: #eee; }
+
+    /* Edit pin modal */
+    #editModal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 3000; display: none; align-items: center; justify-content: center; }
+    #editModal .modal { background: #16213e; border-radius: 16px; padding: 24px; max-width: 340px; width: 90%; }
+    #editModal h3 { font-size: 18px; margin-bottom: 16px; }
+    #editModal input { width: 100%; padding: 10px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #0f3460; background: #1a1a2e; color: #eee; font-size: 15px; }
+    #editModal input:focus { outline: none; border-color: #e94560; }
+    #editModal .modal-btns { display: flex; gap: 10px; margin-top: 8px; }
+    #editModal .modal-btns button { flex: 1; padding: 12px; border-radius: 8px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
+    #editSave { background: #e94560; color: #fff; }
+    #editCancel { background: #0f3460; color: #eee; }
+
+    /* Toast */
+    #toast { position: fixed; top: 120px; left: 50%; transform: translateX(-50%); background: #16213e; border: 1px solid #e94560; color: #eee; padding: 10px 20px; border-radius: 12px; font-size: 14px; z-index: 2500; display: none; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+    #toast.show { display: block; animation: fadeOut 3s forwards; }
+    @keyframes fadeOut { 0%,70%{opacity:1} 100%{opacity:0;display:none} }
+
+    /* Save location modal */
+    #saveLocModal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 3000; display: none; align-items: center; justify-content: center; }
+    #saveLocModal .modal { background: #16213e; border-radius: 16px; padding: 24px; max-width: 340px; width: 90%; }
+    #saveLocModal h3 { font-size: 18px; margin-bottom: 16px; }
+    #saveLocModal input { width: 100%; padding: 10px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #0f3460; background: #1a1a2e; color: #eee; font-size: 15px; }
+    #saveLocModal input:focus { outline: none; border-color: #e94560; }
+    #saveLocModal .modal-btns { display: flex; gap: 10px; margin-top: 8px; }
+    #saveLocModal .modal-btns button { flex: 1; padding: 12px; border-radius: 8px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; }
+    #saveLocSave { background: #e94560; color: #fff; }
+    #saveLocCancel { background: #0f3460; color: #eee; }
+
+    .leaflet-control-attribution { font-size: 9px; opacity: 0.4; }
+    @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-8px)} 75%{transform:translateX(8px)} }
+    #locBar.highlight { animation: shake 0.5s; }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <div id="header">
+    <h1>Eye Pin 📍t</h1>
+    <span id="statusDot"></span>
+    <span class="count-badge" id="pinCount">0</span>
+    <button id="shareBtn">Share</button>
+  </div>
+
+  <!-- Location bar: Home / Work / Favorites / Search -->
+  <div id="locBar">
+    <input type="text" id="searchInput" placeholder="🔎 Search address or place..." autocomplete="off">
+    <button id="searchGo">Go</button>
+    <button class="loc-btn add" id="saveLocBtn">+ Save</button>
+    <button class="loc-btn" id="homeBtn" style="display:none">🏠 Home</button>
+    <button class="loc-btn" id="workBtn" style="display:none">💼 Work</button>
+  </div>
+
+  <div id="searchResults"></div>
+
+  <!-- Canvas area: map + photo overlay -->
+  <div id="canvasArea">
+    <div id="map"></div>
+    <div id="photoMap">
+      <img id="photoBg" alt="Map photo">
+    </div>
+  </div>
+
+  <!-- Photo gallery navigation (swipe between photos) -->
+  <div id="photoNav">
+    <button class="nav-arrow" id="photoPrev">‹</button>
+    <span class="photo-label" id="photoLabel">Photo 1 of 1</span>
+    <div id="photoDots" style="display:flex;gap:6px;align-items:center;"></div>
+    <button class="nav-arrow" id="photoNext">›</button>
+  </div>
+
+  <!-- Floating controls -->
+  <div id="floatingControls">
+    <button class="float-btn" id="layerBtn" title="Toggle map layers">🏘️</button>
+    <button class="float-btn" id="locateBtn" title="My location">🎯</button>
+    <button class="float-btn" id="photoMapBtn" title="Photo map - take, upload, or view photos with pins">📷</button>
+    <input type="file" id="mapPhotoInput" accept="image/*" capture="environment">
+    <input type="file" id="mapPhotoUpload" accept="image/*">
+  </div>
+
+  <!-- Photo map action menu -->
+  <div id="photoMenu" style="position:fixed;bottom:70px;left:16px;background:#16213e;border:1px solid #0f3460;border-radius:12px;z-index:1500;display:none;box-shadow:0 4px 20px rgba(0,0,0,0.5);overflow:hidden;min-width:200px;">
+    <button id="photoTakeBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#eee;font-size:15px;text-align:left;cursor:pointer;border-bottom:1px solid #0f3460;">📸 Take Photo</button>
+    <button id="photoUploadBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#eee;font-size:15px;text-align:left;cursor:pointer;border-bottom:1px solid #0f3460;">📁 Upload from Gallery</button>
+    <button id="photoViewBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#eee;font-size:15px;text-align:left;cursor:pointer;border-bottom:1px solid #0f3460;">🖼️ View Photo with Pins</button>
+    <button id="photoDeleteBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#e94560;font-size:15px;text-align:left;cursor:pointer;">🗑️ Delete Current Photo</button>
+  </div>
+
+  <!-- Add pin panel -->
+  <div id="addPanel">
+    <div id="modeToggle">
+      <button id="modeMap" class="active">🗺️ Map</button>
+      <button id="modePhoto">📷 Photo</button>
+    </div>
+    <div id="dropHint">📍 Drag the pin to the exact spot, then tap "Drop Pin"</div>
+    <h3>New Pin</h3>
+    <input type="text" id="pinLabel" placeholder="What's here? (e.g. Dog poop)" maxlength="60">
+    <input type="text" id="pinNote" placeholder="Note (optional)" maxlength="200">
+    <button id="photoBtn">📸 Add Photo to Pin</button>
+    <input type="file" id="photoInput" accept="image/*" capture="environment">
+    <img id="photoPreview" alt="Preview">
+    <div class="btns">
+      <button id="cancelAdd">Cancel</button>
+      <button id="confirmAdd">Drop Pin</button>
+    </div>
+  </div>
+
+  <!-- Delete confirmation modal -->
+  <div id="confirmModal">
+    <div class="modal">
+      <h3>🗑️ Delete Pin?</h3>
+      <p id="confirmPinName">Are you sure you want to remove this pin?</p>
+      <div class="modal-btns">
+        <button id="confirmCancel">Keep It</button>
+        <button id="confirmDelete">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit pin modal -->
+  <div id="editModal">
+    <div class="modal">
+      <h3>✏️ Edit Pin</h3>
+      <input type="text" id="editLabel" placeholder="Label" maxlength="60">
+      <input type="text" id="editNote" placeholder="Note (optional)" maxlength="200">
+      <div class="modal-btns">
+        <button id="editCancel">Cancel</button>
+        <button id="editSave">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save location modal -->
+  <div id="saveLocModal">
+    <div class="modal">
+      <h3>Save Location</h3>
+      <input type="text" id="saveLocName" placeholder="Name (e.g. Home, Work, Mom's House)" maxlength="30">
+      <input type="text" id="saveLocAddress" placeholder="Address or place name" maxlength="100">
+      <div class="modal-btns">
+        <button id="saveLocCancel">Cancel</button>
+        <button id="saveLocSave">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // ===== CONFIG =====
+    const API_BASE = window.location.origin + '/api';
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomId = urlParams.get('room') || 'default';
+    const shareLat = parseFloat(urlParams.get('lat'));
+    const shareLng = parseFloat(urlParams.get('lng'));
+    const shareZoom = parseInt(urlParams.get('z')) || 19;
+
+    // ===== STATE =====
+    let pins = [];
+    let markers = {};
+    let pendingLatLng = null;
+    let pendingPhoto = null;
+    let pendingPinMarker = null;
+    let currentMode = 'map';
+    let deleteTargetId = null;
+
+    // Photo gallery state — multiple photos, each with own pins
+    let photoGallery = []; // [{id, url, name, pins: [{id, x, y, label, note, pin_type, created_at, photo_url}]}]
+    let currentPhotoIdx = 0;
+    let pendingPhotoPin = null;
+    let pendingPhotoPinEl = null;
+
+    // Compat getters
+    let photoBgUrl = null;
+    let photoPins = [];
+
+    // ===== DOM =====
+    const addPanel = document.getElementById('addPanel');
+    const searchInput = document.getElementById('searchInput');
+    const searchResults = document.getElementById('searchResults');
+    const toast = document.getElementById('toast');
+
+    // ===== MAP SETUP =====
+    const savedLoc = JSON.parse(localStorage.getItem('pinIt_myLocation') || 'null');
+    const initLat = (shareLat && !isNaN(shareLat)) ? shareLat : (savedLoc ? savedLoc.lat : 39.8283);
+    const initLng = (shareLng && !isNaN(shareLng)) ? shareLng : (savedLoc ? savedLoc.lng : -98.5795);
+    const initZoom = (shareLat && !isNaN(shareLat)) ? shareZoom : (savedLoc ? (savedLoc.zoom || 19) : 4);
+
+    const map = L.map('map').setView([initLat, initLng], initZoom);
+
+    // Hybrid satellite + labels (default)
+    const hybridLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { attribution: 'Google Maps', maxZoom: 21, subdomains: '0123' });
+    const satLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', { attribution: 'Google Maps', maxZoom: 21, subdomains: '0123' });
+    const streetLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { attribution: 'Google Maps', maxZoom: 21, subdomains: '0123' });
+
+    let currentLayer = hybridLayer;
+    hybridLayer.addTo(map);
+    let layerMode = 'hybrid';
+
+    document.getElementById('layerBtn').addEventListener('click', function() {
+      map.removeLayer(currentLayer);
+      if (layerMode === 'hybrid') { currentLayer = satLayer; layerMode = 'satellite'; this.textContent = '🛰️'; }
+      else if (layerMode === 'satellite') { currentLayer = streetLayer; layerMode = 'street'; this.textContent = '🗺️'; }
+      else { currentLayer = hybridLayer; layerMode = 'hybrid'; this.textContent = '🏘️'; }
+      currentLayer.addTo(map);
+    });
+
+    // ===== ICONS =====
+    const icons = {
+      poop: L.divIcon({ html: '💩', iconSize: [36,36], iconAnchor: [18,18], className: 'pin-icon' }),
+      object: L.divIcon({ html: '📦', iconSize: [36,36], iconAnchor: [18,18], className: 'pin-icon' }),
+      other: L.divIcon({ html: '📍', iconSize: [36,36], iconAnchor: [18,18], className: 'pin-icon' })
+    };
+
+    function getPinType(label) {
+      const l = label.toLowerCase();
+      if (l.includes('poop') || l.includes('shit')) return 'poop';
+      if (l.includes('box') || l.includes('bag') || l.includes('tool') || l.includes('trash') || l.includes('thing')) return 'object';
+      return 'other';
+    }
+
+    // ===== UTILITIES =====
+    function escapeHtml(str) { const d = document.createElement('div'); d.textContent = str; return d.innerHTML; }
+    function timeAgo(ts) { const diff = Date.now()-ts; const m=Math.floor(diff/60000), h=Math.floor(m/60), d=Math.floor(h/24); if(d>0)return d+'d ago'; if(h>0)return h+'h ago'; if(m>0)return m+'m ago'; return 'just now'; }
+    function showToast(msg) { toast.textContent = msg; toast.classList.remove('show'); void toast.offsetWidth; toast.classList.add('show'); }
+    function updateCount() { document.getElementById('pinCount').textContent = pins.length + photoPins.length; }
+
+    // ===== API =====
+    async function fetchPins() {
+      try {
+        const res = await fetch(`${API_BASE}/pins?room_id=${roomId}`);
+        if (!res.ok) throw new Error('fetch failed');
+        const serverPins = await res.json();
+        // Only use server pins if we don't have local pins already
+        // (table may not exist yet, server returns empty)
+        if (serverPins && serverPins.length > 0) {
+          pins = serverPins;
+        } else if (pins.length === 0) {
+          // First load with no local pins — try localStorage
+          loadLocalPins();
+        }
+        // If we have local pins and server returned empty, keep local pins
+        renderAllMapPins();
+        document.getElementById('statusDot').style.background = '#4caf50';
+      } catch (err) {
+        document.getElementById('statusDot').style.background = '#f59e0b';
+        if (pins.length === 0) loadLocalPins();
+        renderAllMapPins();
+      }
+    }
+
+    async function createPin(pin) {
+      const res = await fetch(`${API_BASE}/pins`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(pin) });
+      if (!res.ok) throw new Error('create failed');
+      return await res.json();
+    }
+
+    async function deletePinAPI(id) {
+      const res = await fetch(`${API_BASE}/pins?id=${id}`, { method:'DELETE' });
+      return res.ok;
+    }
+
+    async function uploadPhoto(file) {
+      const reader = new FileReader();
+      return new Promise((resolve, reject) => {
+        reader.onload = async () => {
+          try {
+            const res = await fetch(`${API_BASE}/upload`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ fileName:file.name, fileBase64:reader.result, contentType:file.type }) });
+            if (!res.ok) throw new Error('upload failed');
+            const data = await res.json(); resolve(data.url);
+          } catch(e) { reject(e); }
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function loadLocalPins() { try { const s = localStorage.getItem('locationPins_'+roomId); if(s) pins = JSON.parse(s); } catch(e) { pins = []; } }
+    function saveLocalPins() { localStorage.setItem('locationPins_'+roomId, JSON.stringify(pins)); }
+
+    // ===== MAP PIN RENDERING =====
+    function renderMapPin(pin) {
+      const icon = icons[pin.pin_type] || icons.other;
+      const marker = L.marker([pin.lat, pin.lng], { icon, draggable: true }).addTo(map);
+
+      // Update position when drag ends
+      marker.on('dragend', async function() {
+        const pos = marker.getLatLng();
+        pin.lat = pos.lat;
+        pin.lng = pos.lng;
+        saveLocalPins();
+        try { await createPin(pin); } catch(e) {}
+        showToast('Pin moved');
+      });
+
+      // Double-tap to edit on mobile, double-click on desktop
+      let lastTap = 0;
+      marker.on('click', (e) => {
+        const now = Date.now();
+        if (now - lastTap < 350) {
+          // Double tap → edit
+          map.closePopup();
+          editPin(pin.id);
+        }
+        lastTap = now;
+      });
+
+      const photoHtml = pin.photo_url ? `<img src="${escapeHtml(pin.photo_url)}" style="width:100%;border-radius:8px;margin-bottom:8px;max-height:180px;object-fit:cover">` : '';
+      marker.bindPopup(`<div style="max-width:260px">
+        <div style="font-size:16px;font-weight:600;margin-bottom:4px" id="popup-label-${pin.id}">${escapeHtml(pin.label)}</div>
+        <div style="font-size:12px;color:#aaa;margin-bottom:6px">${timeAgo(pin.created_at)}</div>
+        ${pin.note?`<div style="font-size:14px;margin-bottom:8px;color:#ccc;word-break:break-word" id="popup-note-${pin.id}">${escapeHtml(pin.note)}</div>`:''}
+        ${photoHtml}
+        <div style="display:flex;gap:6px;margin-top:4px">
+          <button onclick="editPin('${pin.id}')" style="flex:1;background:#0f3460;color:#eee;border:none;border-radius:6px;padding:6px 10px;font-size:13px;font-weight:600;cursor:pointer">✏️ Edit</button>
+          <button onclick="requestDeletePin('${pin.id}')" style="flex:1;background:#e94560;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:13px;font-weight:600;cursor:pointer">🗑️ Delete</button>
+        </div>
+        <div style="font-size:11px;color:#888;margin-top:6px;text-align:center">Drag pin to reposition</div>
+      </div>`);
+      markers[pin.id] = marker;
+    }
+
+    function renderAllMapPins() {
+      Object.values(markers).forEach(m => map.removeLayer(m));
+      markers = {};
+      pins.forEach(renderMapPin);
+      updateCount();
+    }
+
+    // ===== PHOTO MAP PIN RENDERING =====
+    function renderPhotoPins() {
+      const pm = document.getElementById('photoMap');
+      pm.querySelectorAll('.photo-pin').forEach(el => el.remove());
+      photoPins.forEach(pin => {
+        const el = document.createElement('div');
+        el.className = 'photo-pin';
+        el.style.left = pin.x + '%';
+        el.style.top = pin.y + '%';
+        el.dataset.id = pin.id;
+        const emoji = pin.pin_type === 'poop' ? '💩' : pin.pin_type === 'object' ? '📦' : '📍';
+        el.innerHTML = `${emoji}<div class="pin-label">${escapeHtml(pin.label)}</div><div class="pin-actions"><button class="pin-edit">✏️</button><button class="pin-delete">×</button></div>`;
+
+        // Double-tap to edit, single tap to select, drag to move
+        let lastTap = 0;
+        let tapTimeout = null;
+
+        // Handle tap detection on touch devices
+        el.addEventListener('touchend', (e) => {
+          // If tapping edit/delete buttons, let them handle it
+          if (e.target.classList.contains('pin-edit') || e.target.classList.contains('pin-delete')) return;
+          e.stopPropagation();
+          e.preventDefault();
+
+          const now = Date.now();
+          const sinceLast = now - lastTap;
+
+          if (sinceLast < 350 && sinceLast > 0) {
+            // Double tap → edit
+            clearTimeout(tapTimeout);
+            editPin(pin.id);
+          } else {
+            // Single tap → select after delay (in case it's a double tap)
+            tapTimeout = setTimeout(() => {
+              pm.querySelectorAll('.photo-pin').forEach(p => p.classList.remove('selected'));
+              el.classList.add('selected');
+            }, 300);
+          }
+          lastTap = now;
+        });
+
+        // Handle tap on desktop (double-click to edit)
+        el.addEventListener('dblclick', (e) => {
+          if (e.target.classList.contains('pin-edit') || e.target.classList.contains('pin-delete')) return;
+          e.stopPropagation();
+          editPin(pin.id);
+        });
+
+        // Single click on desktop → select
+        el.addEventListener('click', (e) => {
+          if (e.target.classList.contains('pin-edit') || e.target.classList.contains('pin-delete')) return;
+          e.stopPropagation();
+          pm.querySelectorAll('.photo-pin').forEach(p => p.classList.remove('selected'));
+          el.classList.add('selected');
+        });
+
+        // Edit button — works on both touch and mouse
+        el.querySelector('.pin-edit').addEventListener('click', (e) => {
+          e.stopPropagation();
+          editPin(pin.id);
+        });
+        el.querySelector('.pin-edit').addEventListener('touchend', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          editPin(pin.id);
+        });
+
+        // Delete button
+        el.querySelector('.pin-delete').addEventListener('click', (e) => {
+          e.stopPropagation();
+          requestDeletePin(pin.id);
+        });
+        el.querySelector('.pin-delete').addEventListener('touchend', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          requestDeletePin(pin.id);
+        });
+
+        // Drag — only on touchstart/mousedown, skip if tapping buttons
+        el.addEventListener('touchstart', (e) => {
+          if (e.target.classList.contains('pin-edit') || e.target.classList.contains('pin-delete')) return;
+          startDragPhotoPin(e);
+        }, { passive: false });
+        el.addEventListener('mousedown', (e) => {
+          if (e.target.classList.contains('pin-edit') || e.target.classList.contains('pin-delete')) return;
+          startDragPhotoPin(e);
+        });
+
+        pm.appendChild(el);
+      });
+      updateCount();
+    }
+
+    let dragPin = null;
+    function startDragPhotoPin(e) {
+      e.preventDefault();
+      const el = e.currentTarget;
+      el.classList.add('dragging');
+      const touch = e.touches ? e.touches[0] : e;
+      const pm = document.getElementById('photoMap');
+      const rect = pm.getBoundingClientRect();
+      dragPin = { el, pm, rect, id: el.dataset.id };
+      document.addEventListener('touchmove', dragPhotoPin, { passive: false });
+      document.addEventListener('mousemove', dragPhotoPin);
+      document.addEventListener('touchend', endDragPhotoPin);
+      document.addEventListener('mouseup', endDragPhotoPin);
+    }
+
+    function dragPhotoPin(e) {
+      if (!dragPin) return;
+      e.preventDefault();
+      const touch = e.touches ? e.touches[0] : e;
+      const x = ((touch.clientX - dragPin.rect.left) / dragPin.rect.width) * 100;
+      const y = ((touch.clientY - dragPin.rect.top) / dragPin.rect.height) * 100;
+      dragPin.el.style.left = Math.max(0, Math.min(100, x)) + '%';
+      dragPin.el.style.top = Math.max(0, Math.min(100, y)) + '%';
+    }
+
+    function endDragPhotoPin() {
+      if (!dragPin) return;
+      dragPin.el.classList.remove('dragging');
+      // Update pin position
+      const pin = photoPins.find(p => p.id === dragPin.id);
+      if (pin) {
+        pin.x = parseFloat(dragPin.el.style.left);
+        pin.y = parseFloat(dragPin.el.style.top);
+        savePhotoPinsLocal();
+      }
+      dragPin = null;
+      document.removeEventListener('touchmove', dragPhotoPin);
+      document.removeEventListener('mousemove', dragPhotoPin);
+      document.removeEventListener('touchend', endDragPhotoPin);
+      document.removeEventListener('mouseup', endDragPhotoPin);
+    }
+
+    function savePhotoPinsLocal() {
+      // Save pins to current photo in gallery
+      if (photoGallery.length > 0 && currentPhotoIdx >= 0) {
+        photoGallery[currentPhotoIdx].pins = photoPins;
+        savePhotoGallery();
+      }
+    }
+    function loadPhotoPinsLocal() {
+      // Load pins from current photo in gallery
+      if (photoGallery.length > 0 && currentPhotoIdx >= 0) {
+        photoPins = photoGallery[currentPhotoIdx].pins || [];
+      }
+    }
+
+    // ===== EDIT PIN =====
+    let editTargetId = null;
+    window.editPin = function(id) {
+      editTargetId = id;
+      // Search map pins and all gallery photo pins
+      const pin = pins.find(p => p.id === id) || photoPins.find(p => p.id === id);
+      if (!pin) {
+        // Search all gallery photos
+        for (const photo of photoGallery) {
+          const found = photo.pins.find(p => p.id === id);
+          if (found) { editTargetId = id; break; }
+        }
+      }
+      const editPin = pin || photoGallery.flatMap(p => p.pins).find(p => p.id === id);
+      if (!editPin) return;
+      document.getElementById('editLabel').value = editPin.label || '';
+      document.getElementById('editNote').value = editPin.note || '';
+      document.getElementById('editModal').style.display = 'flex';
+      map.closePopup();
+    };
+
+    document.getElementById('editCancel').addEventListener('click', function() {
+      document.getElementById('editModal').style.display = 'none';
+      editTargetId = null;
+    });
+
+    document.getElementById('editSave').addEventListener('click', async function() {
+      const id = editTargetId;
+      editTargetId = null;
+      document.getElementById('editModal').style.display = 'none';
+
+      const label = document.getElementById('editLabel').value.trim() || 'Unnamed';
+      const note = document.getElementById('editNote').value.trim();
+
+      // Find and update in map pins
+      const mapPin = pins.find(p => p.id === id);
+      if (mapPin) {
+        mapPin.label = label;
+        mapPin.note = note;
+        mapPin.pin_type = getPinType(label);
+        saveLocalPins();
+        try { await createPin(mapPin); } catch(e) {}
+        renderAllMapPins();
+        // Reopen popup on the updated marker
+        if (markers[id]) markers[id].openPopup();
+      }
+
+      // Find and update in photo pins
+      const photoPin = photoPins.find(p => p.id === id);
+      if (photoPin) {
+        photoPin.label = label;
+        photoPin.note = note;
+        photoPin.pin_type = getPinType(label);
+        savePhotoPinsLocal();
+        renderPhotoPins();
+      }
+
+      showToast('Pin updated');
+    });
+
+    // ===== DELETE WITH CONFIRMATION =====
+    window.requestDeletePin = function(id) {
+      deleteTargetId = id;
+      const pin = pins.find(p => p.id === id) || photoPins.find(p => p.id === id);
+      document.getElementById('confirmPinName').textContent = pin ? `Remove "${pin.label}"?` : 'Are you sure you want to remove this pin?';
+      document.getElementById('confirmModal').style.display = 'flex';
+    };
+
+    document.getElementById('confirmDelete').addEventListener('click', async function() {
+      document.getElementById('confirmModal').style.display = 'none';
+      const id = deleteTargetId;
+      deleteTargetId = null;
+
+      // Check if it's a map pin or photo pin
+      const mapPin = pins.find(p => p.id === id);
+      const photoPin = photoPins.find(p => p.id === id);
+
+      if (mapPin) {
+        pins = pins.filter(p => p.id !== id);
+        if (markers[id]) { map.removeLayer(markers[id]); delete markers[id]; }
+        await deletePinAPI(id);
+        saveLocalPins();
+      }
+      if (photoPin) {
+        photoPins = photoPins.filter(p => p.id !== id);
+        savePhotoPinsLocal();
+        renderPhotoPins();
+      }
+      map.closePopup();
+      updateCount();
+      showToast('Pin removed');
+    });
+
+    document.getElementById('confirmCancel').addEventListener('click', function() {
+      document.getElementById('confirmModal').style.display = 'none';
+      deleteTargetId = null;
+    });
+
+    // ===== MODE TOGGLE (Map vs Photo) =====
+    document.getElementById('modeMap').addEventListener('click', function() {
+      currentMode = 'map';
+      this.classList.add('active');
+      document.getElementById('modePhoto').classList.remove('active');
+      document.getElementById('photoMap').style.display = 'none';
+      document.getElementById('uploadMapBtn').style.display = 'none';
+      map.invalidateSize();
+    });
+
+    document.getElementById('modePhoto').addEventListener('click', function() {
+      currentMode = 'photo';
+      this.classList.add('active');
+      document.getElementById('modeMap').classList.remove('active');
+      document.getElementById('photoMap').style.display = 'block';
+      map.invalidateSize();
+      if (!photoBgUrl) {
+        showToast('Tap 📷 below to take or upload a photo');
+      }
+      renderPhotoPins();
+    });
+
+    // Show mode toggle in add panel only when relevant
+    // For now always show it
+
+    // ===== PHOTO MAP BUTTON (3-way menu) =====
+    const photoMenu = document.getElementById('photoMenu');
+    document.getElementById('photoMapBtn').addEventListener('click', function(e) {
+      e.stopPropagation();
+      // Only show delete option if in photo mode and there are photos
+      const deleteBtn = document.getElementById('photoDeleteBtn');
+      if (currentMode === 'photo' && photoGallery.length > 0) {
+        deleteBtn.style.display = 'block';
+      } else {
+        deleteBtn.style.display = 'none';
+      }
+      // Only show view option if there are photos
+      const viewBtn = document.getElementById('photoViewBtn');
+      if (photoGallery.length > 0) {
+        viewBtn.style.display = 'block';
+      } else {
+        viewBtn.style.display = 'none';
+      }
+      if (photoMenu.style.display === 'block') {
+        photoMenu.style.display = 'none';
+      } else {
+        photoMenu.style.display = 'block';
+      }
+    });
+
+    // Close menu when clicking elsewhere
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#photoMenu') && !e.target.closest('#photoMapBtn')) {
+        photoMenu.style.display = 'none';
+      }
+    });
+
+    // Take Photo (camera)
+    document.getElementById('photoTakeBtn').addEventListener('click', function() {
+      photoMenu.style.display = 'none';
+      document.getElementById('mapPhotoInput').click();
+    });
+
+    // Upload from gallery
+    document.getElementById('photoUploadBtn').addEventListener('click', function() {
+      photoMenu.style.display = 'none';
+      document.getElementById('mapPhotoUpload').click();
+    });
+
+    // View photo with pins (switch to photo mode)
+    document.getElementById('photoViewBtn').addEventListener('click', function() {
+      photoMenu.style.display = 'none';
+      if (photoGallery.length === 0) {
+        showToast('No photos yet. Take or upload one first.');
+        return;
+      }
+      currentMode = 'photo';
+      document.getElementById('modePhoto').classList.add('active');
+      document.getElementById('modeMap').classList.remove('active');
+      document.getElementById('photoMap').style.display = 'block';
+      document.getElementById('photoNav').classList.add('show');
+      map.invalidateSize();
+      showCurrentPhoto();
+    });
+
+    // Delete current photo
+    document.getElementById('photoDeleteBtn').addEventListener('click', function() {
+      photoMenu.style.display = 'none';
+      if (photoGallery.length === 0) {
+        showToast('No photos to delete');
+        return;
+      }
+      if (!confirm('Delete this photo and all its pins?')) return;
+      photoGallery.splice(currentPhotoIdx, 1);
+      if (currentPhotoIdx >= photoGallery.length) currentPhotoIdx = Math.max(0, photoGallery.length - 1);
+      savePhotoGallery();
+      if (photoGallery.length === 0) {
+        // No photos left — switch back to map mode
+        currentMode = 'map';
+        document.getElementById('modeMap').classList.add('active');
+        document.getElementById('modePhoto').classList.remove('active');
+        document.getElementById('photoMap').style.display = 'none';
+        document.getElementById('photoNav').classList.remove('show');
+        photoPins = [];
+        photoBgUrl = null;
+        map.invalidateSize();
+        showToast('All photos deleted');
+      } else {
+        showCurrentPhoto();
+        showToast('Photo deleted');
+      }
+    });
+
+    // Handle photo upload (from either camera or gallery) — adds to gallery
+    async function handleMapPhotoUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      
+      showToast('Loading photo...');
+      let url;
+      try {
+        url = await uploadPhoto(file);
+      } catch (err) {
+        // Fallback: use local data URL
+        url = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(file);
+        });
+      }
+      
+      // Add to photo gallery
+      const photoId = Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+      photoGallery.push({ id: photoId, url, name: 'Photo ' + (photoGallery.length + 1), pins: [] });
+      savePhotoGallery();
+      
+      // Switch to the new photo
+      currentPhotoIdx = photoGallery.length - 1;
+      showCurrentPhoto();
+      
+      // Auto-switch to photo mode
+      currentMode = 'photo';
+      document.getElementById('modePhoto').classList.add('active');
+      document.getElementById('modeMap').classList.remove('active');
+      document.getElementById('photoMap').style.display = 'block';
+      document.getElementById('photoNav').classList.add('show');
+      map.invalidateSize();
+      showToast('Photo added! Tap on it to drop pins.');
+      
+      e.target.value = '';
+    }
+
+    document.getElementById('mapPhotoInput').addEventListener('change', handleMapPhotoUpload);
+    document.getElementById('mapPhotoUpload').addEventListener('change', handleMapPhotoUpload);
+
+    // ===== PHOTO GALLERY NAVIGATION =====
+    function savePhotoGallery() {
+      // Save gallery without the data URLs if they're too big (use localStorage quota wisely)
+      try {
+        localStorage.setItem('photoGallery_'+roomId, JSON.stringify(photoGallery));
+      } catch(e) {
+        // localStorage full — save without large data URLs
+        const compact = photoGallery.map(p => ({ id: p.id, url: p.url.startsWith('data:') ? '__local__' : p.url, name: p.name, pins: p.pins }));
+        try { localStorage.setItem('photoGallery_'+roomId, JSON.stringify(compact)); } catch(e2) {}
+      }
+    }
+
+    function loadPhotoGallery() {
+      try {
+        const s = localStorage.getItem('photoGallery_'+roomId);
+        if (s) {
+          photoGallery = JSON.parse(s);
+          // Migrate old single-photo format
+          if (photoGallery.length === 0) {
+            const oldBg = localStorage.getItem('photoBg_'+roomId);
+            const oldPins = localStorage.getItem('photoPins_'+roomId);
+            if (oldBg) {
+              photoGallery.push({ id: 'migrated', url: oldBg, name: 'Photo 1', pins: oldPins ? JSON.parse(oldPins) : [] });
+            }
+          }
+        }
+      } catch(e) { photoGallery = []; }
+    }
+
+    function showCurrentPhoto() {
+      if (photoGallery.length === 0) {
+        document.getElementById('photoBg').src = '';
+        document.getElementById('photoNav').classList.remove('show');
+        photoPins = [];
+        renderPhotoPins();
+        return;
+      }
+      const photo = photoGallery[currentPhotoIdx];
+      photoBgUrl = photo.url;
+      photoPins = photo.pins;
+      document.getElementById('photoBg').src = photo.url;
+      
+      // Update nav
+      document.getElementById('photoLabel').textContent = (currentPhotoIdx + 1) + ' / ' + photoGallery.length;
+      const dotsEl = document.getElementById('photoDots');
+      dotsEl.innerHTML = '';
+      photoGallery.forEach((p, i) => {
+        const dot = document.createElement('div');
+        dot.className = 'photo-dot' + (i === currentPhotoIdx ? ' active' : '');
+        dot.onclick = () => { currentPhotoIdx = i; showCurrentPhoto(); };
+        dotsEl.appendChild(dot);
+      });
+      document.getElementById('photoNav').classList.add('show');
+      
+      renderPhotoPins();
+    }
+
+    function navigatePhoto(dir) {
+      if (photoGallery.length === 0) return;
+      currentPhotoIdx = (currentPhotoIdx + dir + photoGallery.length) % photoGallery.length;
+      showCurrentPhoto();
+    }
+
+    document.getElementById('photoPrev').addEventListener('click', (e) => { e.stopPropagation(); navigatePhoto(-1); });
+    document.getElementById('photoNext').addEventListener('click', (e) => { e.stopPropagation(); navigatePhoto(1); });
+
+    // Swipe left/right on photo to navigate
+    let swipeStartX = 0, swipeStartY = 0, swipeActive = false;
+    const photoMapEl = document.getElementById('photoMap');
+    photoMapEl.addEventListener('touchstart', (e) => {
+      // Only swipe if touching the photo background, not a pin
+      if (e.target.id === 'photoBg' || e.target.id === 'photoMap') {
+        swipeStartX = e.touches[0].clientX;
+        swipeStartY = e.touches[0].clientY;
+        swipeActive = true;
+      }
+    }, { passive: true });
+    
+    photoMapEl.addEventListener('touchend', (e) => {
+      if (!swipeActive) return;
+      swipeActive = false;
+      const dx = e.changedTouches[0].clientX - swipeStartX;
+      const dy = e.changedTouches[0].clientY - swipeStartY;
+      // Only horizontal swipes (more x than y movement)
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 0) navigatePhoto(-1); // swipe right → previous
+        else navigatePhoto(1); // swipe left → next
+      }
+    }, { passive: true });
+
+    // Load saved gallery on init
+    loadPhotoGallery();
+    if (photoGallery.length > 0) {
+      currentPhotoIdx = 0;
+      showCurrentPhoto();
+    }
+
+    // ===== ADD PIN FLOW =====
+    // Map click → show draggable preview pin + add panel
+    map.on('click', function(e) {
+      if (currentMode !== 'map') return;
+      pendingLatLng = e.latlng;
+
+      // Show draggable preview pin
+      if (pendingPinMarker) map.removeLayer(pendingPinMarker);
+      pendingPinMarker = L.marker(e.latlng, { icon: icons.other, draggable: true }).addTo(map);
+
+      addPanel.classList.add('open');
+      document.getElementById('dropHint').style.display = 'block';
+      document.getElementById('pinLabel').focus();
+    });
+
+    // Photo map tap → show draggable preview pin
+    document.getElementById('photoMap').addEventListener('click', function(e) {
+      if (e.target !== this && e.target.id !== 'photoBg') return;
+      const rect = this.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+
+      // Remove previous preview pin
+      if (pendingPhotoPinEl) pendingPhotoPinEl.remove();
+
+      pendingPhotoPin = { x, y };
+      pendingPhotoPinEl = document.createElement('div');
+      pendingPhotoPinEl.className = 'photo-pin';
+      pendingPhotoPinEl.style.left = x + '%';
+      pendingPhotoPinEl.style.top = y + '%';
+      pendingPhotoPinEl.style.opacity = '0.7';
+      pendingPhotoPinEl.innerHTML = '📍<div class="pin-label">New pin — drag me</div>';
+      // Make it draggable
+      pendingPhotoPinEl.addEventListener('touchstart', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const touch = ev.touches[0];
+        const pm = document.getElementById('photoMap');
+        const r = pm.getBoundingClientRect();
+        const move = (e2) => {
+          const t = e2.touches ? e2.touches[0] : e2;
+          const nx = ((t.clientX - r.left) / r.width) * 100;
+          const ny = ((t.clientY - r.top) / r.height) * 100;
+          pendingPhotoPinEl.style.left = Math.max(0,Math.min(100,nx)) + '%';
+          pendingPhotoPinEl.style.top = Math.max(0,Math.min(100,ny)) + '%';
+          pendingPhotoPin = { x: Math.max(0,Math.min(100,nx)), y: Math.max(0,Math.min(100,ny)) };
+        };
+        const end = () => {
+          document.removeEventListener('touchmove', move);
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('touchend', end);
+          document.removeEventListener('mouseup', end);
+        };
+        document.addEventListener('touchmove', move, { passive: false });
+        document.addEventListener('mousemove', move);
+        document.addEventListener('touchend', end);
+        document.addEventListener('mouseup', end);
+      });
+      pendingPhotoPinEl.addEventListener('mousedown', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const pm = document.getElementById('photoMap');
+        const r = pm.getBoundingClientRect();
+        const move = (e2) => {
+          const nx = ((e2.clientX - r.left) / r.width) * 100;
+          const ny = ((e2.clientY - r.top) / r.height) * 100;
+          pendingPhotoPinEl.style.left = Math.max(0,Math.min(100,nx)) + '%';
+          pendingPhotoPinEl.style.top = Math.max(0,Math.min(100,ny)) + '%';
+          pendingPhotoPin = { x: Math.max(0,Math.min(100,nx)), y: Math.max(0,Math.min(100,ny)) };
+        };
+        const end = () => {
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', end);
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', end);
+      });
+
+      this.appendChild(pendingPhotoPinEl);
+      addPanel.classList.add('open');
+      document.getElementById('dropHint').style.display = 'block';
+      document.getElementById('pinLabel').focus();
+    });
+
+    // Photo on pin
+    document.getElementById('photoBtn').addEventListener('click', () => document.getElementById('photoInput').click());
+    document.getElementById('photoInput').addEventListener('change', function(e) {
+      const file = e.target.files[0]; if (!file) return;
+      pendingPhoto = file;
+      const reader = new FileReader();
+      reader.onload = (ev) => { const p = document.getElementById('photoPreview'); p.src = ev.target.result; p.style.display = 'block'; };
+      reader.readAsDataURL(file);
+    });
+
+    // Confirm add
+    document.getElementById('confirmAdd').addEventListener('click', async function() {
+      const label = document.getElementById('pinLabel').value.trim() || 'Unnamed';
+      const note = document.getElementById('pinNote').value.trim();
+      this.textContent = '⏳ Dropping...'; this.disabled = true;
+
+      const pinId = Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+      const pinType = getPinType(label);
+      let photoUrl = '';
+      if (pendingPhoto) { try { photoUrl = await uploadPhoto(pendingPhoto); } catch(e) {} }
+
+      if (currentMode === 'map') {
+        // Get final position from draggable marker
+        const finalPos = pendingPinMarker ? pendingPinMarker.getLatLng() : pendingLatLng;
+        const pin = { id:pinId, lat:finalPos.lat, lng:finalPos.lng, label, note, pin_type:pinType, created_at:Date.now(), room_id:roomId, photo_url:photoUrl };
+        pins.push(pin); renderMapPin(pin); updateCount();
+        try { await createPin(pin); } catch(e) { saveLocalPins(); }
+        if (pendingPinMarker) { map.removeLayer(pendingPinMarker); pendingPinMarker = null; }
+      } else {
+        // Photo mode
+        const x = pendingPhotoPin ? pendingPhotoPin.x : 50;
+        const y = pendingPhotoPin ? pendingPhotoPin.y : 50;
+        const pin = { id:pinId, x, y, label, note, pin_type:pinType, created_at:Date.now(), room_id:roomId, photo_url:photoUrl };
+        photoPins.push(pin); savePhotoPinsLocal(); renderPhotoPins();
+        if (pendingPhotoPinEl) { pendingPhotoPinEl.remove(); pendingPhotoPinEl = null; }
+      }
+
+      // Reset
+      addPanel.classList.remove('open');
+      document.getElementById('pinLabel').value = ''; document.getElementById('pinNote').value = '';
+      document.getElementById('photoPreview').style.display = 'none'; pendingPhoto = null;
+      document.getElementById('photoInput').value = '';
+      pendingLatLng = null; pendingPhotoPin = null;
+      this.textContent = 'Drop Pin'; this.disabled = false;
+      showToast('Pin dropped!');
+    });
+
+    document.getElementById('cancelAdd').addEventListener('click', function() {
+      addPanel.classList.remove('open');
+      document.getElementById('pinLabel').value = ''; document.getElementById('pinNote').value = '';
+      document.getElementById('photoPreview').style.display = 'none'; pendingPhoto = null;
+      document.getElementById('photoInput').value = '';
+      pendingLatLng = null; pendingPhotoPin = null;
+      if (pendingPinMarker) { map.removeLayer(pendingPinMarker); pendingPinMarker = null; }
+      if (pendingPhotoPinEl) { pendingPhotoPinEl.remove(); pendingPhotoPinEl = null; }
+    });
+
+    // ===== ADDRESS SEARCH =====
+    let searchTimer = null;
+    async function searchAddress(query) {
+      if (!query || query.length < 3) { searchResults.style.display = 'none'; return; }
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`);
+        const results = await res.json();
+        if (results.length === 0) { searchResults.innerHTML = '<div class="result"><div class="name">No results</div></div>'; searchResults.style.display = 'block'; return; }
+        searchResults.innerHTML = results.map(r => { const name = r.display_name.split(',')[0]; return `<div class="result" data-lat="${r.lat}" data-lng="${r.lon}"><div class="name">${escapeHtml(name)}</div><div class="addr">${escapeHtml(r.display_name)}</div></div>`; }).join('');
+        searchResults.style.display = 'block';
+        searchResults.querySelectorAll('.result').forEach(el => {
+          el.addEventListener('click', () => {
+            const lat = parseFloat(el.dataset.lat), lng = parseFloat(el.dataset.lng);
+            map.flyTo([lat,lng], 19, { duration: 1.5 });
+            localStorage.setItem('pinIt_myLocation', JSON.stringify({lat,lng,zoom:19}));
+            searchResults.style.display = 'none'; searchInput.value = '';
+          });
+        });
+      } catch(e) {}
+    }
+    searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => searchAddress(searchInput.value.trim()), 400); });
+    searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchAddress(searchInput.value.trim()); } });
+    document.getElementById('searchGo').addEventListener('click', () => searchAddress(searchInput.value.trim()));
+    document.addEventListener('click', (e) => { if (!e.target.closest('#locBar') && !e.target.closest('#searchResults')) searchResults.style.display = 'none'; });
+
+    // ===== SAVE LOCATION (Home/Work/Favorites) =====
+    document.getElementById('saveLocBtn').addEventListener('click', function() {
+      document.getElementById('saveLocModal').style.display = 'flex';
+      document.getElementById('saveLocName').focus();
+    });
+
+    document.getElementById('saveLocCancel').addEventListener('click', () => document.getElementById('saveLocModal').style.display = 'none');
+
+    document.getElementById('saveLocSave').addEventListener('click', async function() {
+      const name = document.getElementById('saveLocName').value.trim();
+      const address = document.getElementById('saveLocAddress').value.trim();
+      if (!name) { document.getElementById('saveLocName').focus(); return; }
+
+      this.textContent = '⏳ Saving...'; this.disabled = true;
+
+      // Geocode the address
+      let lat = null, lng = null;
+      if (address) {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}&limit=1`);
+          const results = await res.json();
+          if (results.length > 0) { lat = parseFloat(results[0].lat); lng = parseFloat(results[0].lng); }
+        } catch(e) {}
+      }
+      // If no address or geocode failed, use current map center
+      if (!lat || !lng) {
+        const c = map.getCenter();
+        lat = c.lat; lng = c.lng;
+      }
+
+      // Normalize name: capitalize Home and Work
+      const lowerName = name.toLowerCase();
+      const displayName = lowerName === 'home' ? 'Home' : lowerName === 'work' ? 'Work' : name;
+
+      const saved = JSON.parse(localStorage.getItem('pinIt_savedLocations') || '{}');
+      saved[displayName] = { lat, lng, address };
+      localStorage.setItem('pinIt_savedLocations', JSON.stringify(saved));
+      renderSavedLocations();
+      showToast('Saved "' + displayName + '"');
+
+      this.textContent = 'Save'; this.disabled = false;
+      document.getElementById('saveLocModal').style.display = 'none';
+      document.getElementById('saveLocName').value = ''; document.getElementById('saveLocAddress').value = '';
+    });
+
+    function renderSavedLocations() {
+      const saved = JSON.parse(localStorage.getItem('pinIt_savedLocations') || '{}');
+      const homeBtn = document.getElementById('homeBtn');
+      const workBtn = document.getElementById('workBtn');
+      const locBar = document.getElementById('locBar');
+
+      // Remove existing favorite buttons
+      locBar.querySelectorAll('.loc-btn.fav').forEach(b => b.remove());
+
+      if (saved['Home']) { homeBtn.style.display = ''; homeBtn.onclick = () => { map.flyTo([saved['Home'].lat, saved['Home'].lng], 19, {duration:1.5}); highlightLocBtn(homeBtn); }; }
+      else homeBtn.style.display = 'none';
+      if (saved['Work']) { workBtn.style.display = ''; workBtn.onclick = () => { map.flyTo([saved['Work'].lat, saved['Work'].lng], 19, {duration:1.5}); highlightLocBtn(workBtn); }; }
+      else workBtn.style.display = 'none';
+
+      // Add favorites (anything that's not Home or Work)
+      Object.keys(saved).forEach(name => {
+        if (name === 'Home' || name === 'Work') return;
+        const btn = document.createElement('button');
+        btn.className = 'loc-btn fav';
+        btn.textContent = '⭐ ' + name;
+        btn.onclick = () => { map.flyTo([saved[name].lat, saved[name].lng], 19, {duration:1.5}); highlightLocBtn(btn); };
+        locBar.insertBefore(btn, document.getElementById('saveLocBtn'));
+      });
+    }
+
+    function highlightLocBtn(btn) {
+      document.querySelectorAll('.loc-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+
+    renderSavedLocations();
+
+    // ===== SHARE =====
+    document.getElementById('shareBtn').addEventListener('click', async function() {
+      let url;
+      if (currentMode === 'map') {
+        const c = map.getCenter(), z = map.getZoom();
+        url = `${window.location.origin}${window.location.pathname}?lat=${c.lat.toFixed(6)}&lng=${c.lng.toFixed(6)}&z=${z}&room=${roomId}`;
+      } else {
+        url = `${window.location.origin}${window.location.pathname}?room=${roomId}`;
+      }
+      try { await navigator.share({ title:'Eye Pin It', text:'Mark where things are on a shared map', url }); }
+      catch(e) { try { await navigator.clipboard.writeText(url); alert('Link copied!\n\n'+url); } catch(e2) { prompt('Copy this link:', url); } }
+    });
+
+    // ===== LOCATE ME =====
+    document.getElementById('locateBtn').addEventListener('click', function() {
+      const btn = this; btn.textContent = '⏳'; let done = false;
+      function fallback() { if(done) return; done=true; btn.textContent='🎯'; const sb=document.getElementById('locBar'); sb.classList.add('highlight'); setTimeout(()=>sb.classList.remove('highlight'),1500); searchInput.focus(); }
+      if (!navigator.geolocation) { fallback(); return; }
+      const timer = setTimeout(fallback, 5000);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { if(done) return; done=true; clearTimeout(timer); map.setView([pos.coords.latitude,pos.coords.longitude],19); btn.textContent='🎯'; localStorage.setItem('pinIt_myLocation', JSON.stringify({lat:pos.coords.latitude,lng:pos.coords.longitude,zoom:19})); },
+        () => { clearTimeout(timer); fallback(); },
+        { enableHighAccuracy:true, timeout:4000, maximumAge:300000 }
+      );
+    });
+
+    // ===== INIT =====
+    fetchPins();
+    loadPhotoPinsLocal();
+
+    // Force map to recalculate size after layout settles
+    setTimeout(() => map.invalidateSize(), 100);
+    setTimeout(() => map.invalidateSize(), 500);
+    setTimeout(() => map.invalidateSize(), 1000);
+
+    if (shareLat && !isNaN(shareLat)) {
+      map.flyTo([shareLat, shareLng], shareZoom, { duration: 1.5 });
+      localStorage.setItem('pinIt_myLocation', JSON.stringify({lat:shareLat,lng:shareLng,zoom:shareZoom}));
+    }
+
+    // Auto-refresh
+    setInterval(fetchPins, 15000);
+  </script>
+</body>
+</html>
