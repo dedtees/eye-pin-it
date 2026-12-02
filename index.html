@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Eye Pin It</title>
-    <!-- VERSION: v11e-nav-20261202 -->
+    <!-- VERSION: v12-nav-20261202 -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -810,7 +810,7 @@
       // Start watching user's GPS
       if (navigator.geolocation) {
         navWatchId = navigator.geolocation.watchPosition(
-          (pos) => updateNavigation(pos.coords.latitude, pos.coords.longitude),
+          (pos) => updateNavigation(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
           (err) => { navDirection.textContent = 'Cannot get your location. Check GPS permissions.'; },
           { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
         );
@@ -870,13 +870,15 @@
     }
 
     // Update navigation display
-    function updateNavigation(userLat, userLng) {
+    function updateNavigation(userLat, userLng, accuracy) {
       if (!navTargetGPS) return;
       const dist = gpsDistance(userLat, userLng, navTargetGPS.lat, navTargetGPS.lng);
       const bearing = gpsBearing(userLat, userLng, navTargetGPS.lat, navTargetGPS.lng);
+      navTargetGPS._accuracy = accuracy || null;
+      navTargetGPS._bearing = bearing;
 
-      if (dist < 15) {
-        // Arrived!
+      if (dist < 10 && (!navTargetGPS._accuracy || navTargetGPS._accuracy < 15)) {
+        // Arrived! Only trigger if GPS accuracy is good enough
         navDistance.textContent = "You're here!";
         if (navTargetGPS.heading !== null && navTargetGPS.heading !== undefined) {
           const dirName = compassDirection(navTargetGPS.heading);
@@ -892,10 +894,15 @@
         }
         navArrived.classList.remove('hide');
         navArrived.classList.add('show');
+      } else if (dist < 20 && (!navTargetGPS._accuracy || navTargetGPS._accuracy > 15)) {
+        // Close but GPS accuracy is poor — show "getting closer" instead of "arrived"
+        navDistance.textContent = '~' + Math.round(dist) + ' ft';
+        navDirection.textContent = 'Getting close... (GPS accuracy: ~' + Math.round(navTargetGPS._accuracy || 30) + ' ft)';
+        navTargetGPS._bearing = bearing;
+        updateCompassArrow();
       } else {
         navDistance.textContent = dist < 50 ? Math.round(dist) + ' ft' : (dist / 5280).toFixed(2) + ' mi';
         navDirection.textContent = 'Walk ' + compassDirection(bearing);
-        navTargetGPS._bearing = bearing;
         updateCompassArrow();
       }
     }
