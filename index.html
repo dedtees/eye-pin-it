@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Eye Pin It</title>
-    <!-- VERSION: v10-bright-20261202 -->
+    <!-- VERSION: v11b-nav-20261202 -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -69,6 +69,20 @@
     #floatingControls { position: fixed; bottom: 16px; left: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 1500; }
     .float-btn { background: #16213e; border: 2px solid #e94560; border-radius: 50%; width: 44px; height: 44px; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; color: #e94560; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     .float-btn:active { transform: scale(0.92); }
+
+    /* Navigation compass view */
+    #navCompass { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 4000; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(10,10,26,0.95); padding: 20px; }
+    #navCompass.show { display: flex; }
+    #navCompass .compass-circle { width: 200px; height: 200px; border-radius: 50%; border: 3px solid #0f3460; background: #16213e; display: flex; align-items: center; justify-content: center; position: relative; margin-bottom: 20px; }
+    #navCompass .compass-arrow { font-size: 60px; transition: transform 0.2s ease-out; transform-origin: center; }
+    #navCompass .nav-distance { font-size: 28px; font-weight: 700; color: #4caf50; margin-bottom: 8px; }
+    #navCompass .nav-direction { font-size: 16px; color: #eee; margin-bottom: 20px; }
+    #navCompass .nav-arrived { display: none; font-size: 18px; color: #4caf50; text-align: center; margin-bottom: 16px; line-height: 1.5; }
+    #navCompass .nav-arrived.show { display: block; }
+    #navCompass .nav-arrived.hide { display: none; }
+    #navCompass .nav-photo-preview { width: 120px; height: 120px; border-radius: 12px; object-fit: cover; border: 2px solid #0f3460; margin-bottom: 16px; display: none; }
+    #navCompass .nav-photo-preview.show { display: block; }
+    #navCompass .nav-close { background: #e94560; color: #fff; border: none; border-radius: 12px; padding: 12px 24px; font-size: 16px; font-weight: 600; cursor: pointer; position: relative; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
     /* Bottom panel for adding pins */
     #addPanel { position: fixed; bottom: 0; left: 0; right: 0; background: #16213e; border-top: 2px solid #e94560; padding: 16px; z-index: 1001; transform: translateY(100%); transition: transform 0.3s ease; border-radius: 16px 16px 0 0; max-height: 85vh; overflow-y: auto; }
@@ -182,6 +196,18 @@
     <button id="brightReset" onclick="resetBrightness()" style="background:transparent;border:1px solid #0f3460;color:#4caf50;border-radius:6px;padding:2px 6px;font-size:13px;cursor:pointer;position:relative;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;">↺</button>
   </div>
 
+  <!-- Navigation compass view -->
+  <div id="navCompass">
+    <img class="nav-photo-preview" id="navPhotoPreview" alt="Photo preview">
+    <div class="compass-circle">
+      <div class="compass-arrow" id="compassArrow">📍</div>
+    </div>
+    <div class="nav-distance" id="navDistance">--</div>
+    <div class="nav-direction" id="navDirection">Finding location...</div>
+    <div class="nav-arrived" id="navArrived">You're here! Face the direction shown and look at the photo to find the spot.</div>
+    <button class="nav-close" id="navClose" onclick="closeNavCompass()">Close</button>
+  </div>
+
   <!-- Floating controls -->
   <div id="floatingControls">
     <button class="float-btn" id="layerBtn" title="Toggle map layers">🏘️</button>
@@ -198,7 +224,8 @@
     <button id="photoUploadBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#eee;font-size:15px;text-align:left;cursor:pointer;border-bottom:1px solid #0f3460;">📁 Upload from Gallery</button>
     <button id="photoViewBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#eee;font-size:15px;text-align:left;cursor:pointer;border-bottom:1px solid #0f3460;">🖼️ View Photo with Pins</button>
     <button id="photoDeleteBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#e94560;font-size:15px;text-align:left;cursor:pointer;border-bottom:1px solid #0f3460;">🗑️ Delete Current Photo</button>
-    <button id="photoGoMapBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#4caf50;font-size:15px;text-align:left;cursor:pointer;">🗺️ Go to Map</button>
+    <button id="photoGoMapBtn" style="display:block;width:100%;padding:14px 20px;background:transparent;border:none;color:#4caf50;font-size:15px;text-align:left;cursor:pointer;border-bottom:1px solid #0f3460;">🗺️ Go to Map</button>
+    <button id="photoNavigateBtn" style="display:none;width:100%;padding:14px 20px;background:transparent;border:none;color:#4fc3f7;font-size:15px;text-align:left;cursor:pointer;">🧭 Navigate to Photo</button>
   </div>
 
   <!-- Mode toggle — fixed at top, always visible -->
@@ -705,6 +732,192 @@
     const photoBg = document.getElementById('photoBg');
     let brightValue = 100;
 
+    // ===== GPS + COMPASS NAVIGATION =====
+    const navCompass = document.getElementById('navCompass');
+    const compassArrow = document.getElementById('compassArrow');
+    const navDistance = document.getElementById('navDistance');
+    const navDirection = document.getElementById('navDirection');
+    const navArrived = document.getElementById('navArrived');
+    const navPhotoPreview = document.getElementById('navPhotoPreview');
+    const photoNavigateBtn = document.getElementById('photoNavigateBtn');
+    let navTargetGPS = null; // {lat, lng, heading} of the photo we're navigating to
+    let navCurrentHeading = 0; // user's current compass heading
+    let navWatchId = null; // geolocation watch ID
+    let navOrientationHandler = null; // device orientation handler
+
+    // Capture GPS + compass when taking a photo
+    async function captureGPSAndHeading() {
+      const gps = await new Promise((resolve) => {
+        if (!navigator.geolocation) { resolve(null); return; }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
+          () => resolve(null),
+          { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+        );
+      });
+      // Try to get compass heading from device orientation
+      const heading = await new Promise((resolve) => {
+        if (!window.DeviceOrientationEvent) { resolve(null); return; }
+        const handler = (e) => {
+          let h = e.webkitCompassHeading || e.alpha;
+          if (h !== null && h !== undefined) {
+            // For alpha, convert to compass heading (0 = north)
+            if (e.alpha !== undefined && e.webkitCompassHeading === undefined) {
+              h = 360 - e.alpha;
+            }
+          }
+          window.removeEventListener('deviceorientationabsolute', handler);
+          window.removeEventListener('deviceorientation', handler);
+          resolve(h);
+        };
+        window.addEventListener('deviceorientationabsolute', handler, { once: true });
+        window.addEventListener('deviceorientation', handler, { once: true });
+        setTimeout(() => {
+          window.removeEventListener('deviceorientationabsolute', handler);
+          window.removeEventListener('deviceorientation', handler);
+          resolve(null);
+        }, 2000);
+      });
+      return { gps, heading };
+    }
+
+    // Show/hide navigate button based on whether current photo has GPS
+    function updateNavigateBtnVisibility() {
+      if (currentMode === 'photo' && photoGallery.length > 0 && photoGallery[currentPhotoIdx] && photoGallery[currentPhotoIdx].gps) {
+        photoNavigateBtn.style.display = 'block';
+      } else {
+        photoNavigateBtn.style.display = 'none';
+      }
+    }
+
+    // Open navigation compass
+    photoNavigateBtn.addEventListener('click', function() {
+      photoMenu.style.display = 'none';
+      const photo = photoGallery[currentPhotoIdx];
+      if (!photo || !photo.gps) {
+        showToast('No GPS data for this photo');
+        return;
+      }
+      navTargetGPS = photo.gps;
+      navPhotoPreview.src = photo.url;
+      navPhotoPreview.classList.add('show');
+      navArrived.classList.remove('show');
+      navArrived.classList.add('hide');
+      navCompass.classList.add('show');
+      navDirection.textContent = 'Getting your location...';
+      navDistance.textContent = '--';
+
+      // Start watching user's GPS
+      if (navigator.geolocation) {
+        navWatchId = navigator.geolocation.watchPosition(
+          (pos) => updateNavigation(pos.coords.latitude, pos.coords.longitude),
+          (err) => { navDirection.textContent = 'Cannot get your location. Check GPS permissions.'; },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+      } else {
+        navDirection.textContent = 'GPS not available on this device';
+      }
+
+      // Start watching compass heading
+      if (window.DeviceOrientationEvent) {
+        navOrientationHandler = function(e) {
+          let h = e.webkitCompassHeading;
+          if (h === undefined && e.alpha !== null) {
+            h = 360 - e.alpha;
+          }
+          if (h !== null && h !== undefined && !isNaN(h)) {
+            navCurrentHeading = h;
+            updateCompassArrow();
+          }
+        };
+        // iOS 13+ requires permission
+        if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+          DeviceOrientationEvent.requestPermission().then(state => {
+            if (state === 'granted') {
+              window.addEventListener('deviceorientation', navOrientationHandler);
+            } else {
+              navDirection.textContent = 'Compass permission denied. Tap to enable.';
+            }
+          }).catch(() => {
+            window.addEventListener('deviceorientation', navOrientationHandler);
+          });
+        } else {
+          window.addEventListener('deviceorientation', navOrientationHandler);
+        }
+      }
+    });
+
+    // Calculate distance between two GPS points (Haversine formula, returns feet)
+    function gpsDistance(lat1, lng1, lat2, lng2) {
+      const R = 6371000; // Earth radius in meters
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLng/2) * Math.sin(dLng/2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      return R * c * 3.28084; // convert meters to feet
+    }
+
+    // Calculate bearing from user to target (returns degrees 0-360)
+    function gpsBearing(lat1, lng1, lat2, lng2) {
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const y = Math.sin(dLng) * Math.cos(lat2 * Math.PI / 180);
+      const x = Math.cos(lat1 * Math.PI / 180) * Math.sin(lat2 * Math.PI / 180) -
+                Math.sin(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.cos(dLng);
+      let brng = Math.atan2(y, x) * 180 / Math.PI;
+      return (brng + 360) % 360;
+    }
+
+    // Update navigation display
+    function updateNavigation(userLat, userLng) {
+      if (!navTargetGPS) return;
+      const dist = gpsDistance(userLat, userLng, navTargetGPS.lat, navTargetGPS.lng);
+      const bearing = gpsBearing(userLat, userLng, navTargetGPS.lat, navTargetGPS.lng);
+
+      if (dist < 15) {
+        // Arrived!
+        navDistance.textContent = "You're here!";
+        navDirection.textContent = navTargetGPS.heading ? 'Face ' + compassDirection(navTargetGPS.heading) + ' and look at the photo' : 'Look at the photo to find the spot';
+        navArrived.classList.remove('hide');
+        navArrived.classList.add('show');
+        compassArrow.style.transform = 'rotate(0deg)';
+        compassArrow.textContent = '✅';
+      } else {
+        navDistance.textContent = dist < 50 ? Math.round(dist) + ' ft' : (dist / 5280).toFixed(2) + ' mi';
+        navDirection.textContent = 'Walk ' + compassDirection(bearing);
+        navTargetGPS._bearing = bearing;
+        updateCompassArrow();
+      }
+    }
+
+    // Update compass arrow rotation
+    function updateCompassArrow() {
+      if (!navTargetGPS || navTargetGPS._bearing === undefined) return;
+      const relativeAngle = navTargetGPS._bearing - navCurrentHeading;
+      compassArrow.style.transform = 'rotate(' + relativeAngle + 'deg)';
+      compassArrow.textContent = '📍';
+    }
+
+    // Convert heading to compass direction text
+    function compassDirection(heading) {
+      const dirs = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north'];
+      return dirs[Math.round(heading / 45) % 8];
+    }
+
+    // Close navigation compass
+    window.closeNavCompass = function() {
+      navCompass.classList.remove('show');
+      if (navWatchId !== null) {
+        navigator.geolocation.clearWatch(navWatchId);
+        navWatchId = null;
+      }
+      if (navOrientationHandler) {
+        window.removeEventListener('deviceorientation', navOrientationHandler);
+        navOrientationHandler = null;
+      }
+    };
+
     brightSlider.addEventListener('input', function() {
       brightValue = parseInt(this.value);
       photoBg.style.filter = 'brightness(' + brightValue + '%) contrast(' + Math.min(150, 100 + (brightValue - 100) * 0.3) + '%)';
@@ -970,6 +1183,13 @@
       } else {
         goMapBtn.style.display = 'none';
       }
+      // Only show "Navigate" if current photo has GPS data
+      const navBtn = document.getElementById('photoNavigateBtn');
+      if (currentMode === 'photo' && photoGallery.length > 0 && photoGallery[currentPhotoIdx] && photoGallery[currentPhotoIdx].gps) {
+        navBtn.style.display = 'block';
+      } else {
+        navBtn.style.display = 'none';
+      }
       // Only show view option if there are photos
       const viewBtn = document.getElementById('photoViewBtn');
       if (photoGallery.length > 0) {
@@ -1070,6 +1290,10 @@
       if (!file) return;
       
       showToast('Uploading photo...');
+      
+      // Capture GPS + compass heading at time of photo
+      const capturedNav = await captureGPSAndHeading();
+      
       let url;
       try {
         url = await uploadPhoto(file);
@@ -1085,7 +1309,7 @@
       
       // Add to photo gallery
       const photoId = Date.now().toString(36) + Math.random().toString(36).slice(2,6);
-      const newPhoto = { id: photoId, url, name: 'Photo ' + (photoGallery.length + 1), pins: [], created_at: Date.now() };
+      const newPhoto = { id: photoId, url, name: 'Photo ' + (photoGallery.length + 1), pins: [], created_at: Date.now(), gps: capturedNav.gps, heading: capturedNav.heading };
       photoGallery.push(newPhoto);
       savePhotoGallery();
       
@@ -1157,7 +1381,9 @@
             url: photo.url,
             name: photo.name,
             pins: photo.pins || [],
-            created_at: photo.created_at || Date.now()
+            created_at: photo.created_at || Date.now(),
+            gps: photo.gps || null,
+            heading: photo.heading || null
           })
         });
       } catch (err) {
@@ -1241,6 +1467,7 @@
       
       // Update found button visibility
       updateFoundBtnVisibility();
+      updateNavigateBtnVisibility();
       
       renderPhotoPins();
     }
