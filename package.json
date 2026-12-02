@@ -1,0 +1,24 @@
+{
+  "name": "location-pins",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dedtees/eye-pin-it.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/dedtees/eye-pin-it/issues"
+  },
+  "homepage": "https://github.com/dedtees/eye-pin-it#readme",
+  "dependencies": {
+    "@vercel/blob": "^2.8.2"
+  }
+}
