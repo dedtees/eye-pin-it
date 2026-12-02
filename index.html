@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Eye Pin It</title>
-    <!-- VERSION: v11b-nav-20261202 -->
+    <!-- VERSION: v11e-nav-20261202 -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -878,11 +878,20 @@
       if (dist < 15) {
         // Arrived!
         navDistance.textContent = "You're here!";
-        navDirection.textContent = navTargetGPS.heading ? 'Face ' + compassDirection(navTargetGPS.heading) + ' and look at the photo' : 'Look at the photo to find the spot';
+        if (navTargetGPS.heading !== null && navTargetGPS.heading !== undefined) {
+          const dirName = compassDirection(navTargetGPS.heading);
+          navDirection.textContent = 'Face ' + dirName + ' (where photo was taken) and look at the photo';
+          // Show a compass arrow pointing in the direction Eric faced
+          const arrowRotation = navTargetGPS.heading - navCurrentHeading;
+          compassArrow.style.transform = 'rotate(' + arrowRotation + 'deg)';
+          compassArrow.textContent = '📸';
+        } else {
+          navDirection.textContent = 'Look at the photo to find the spot';
+          compassArrow.textContent = '📸';
+          compassArrow.style.transform = 'rotate(0deg)';
+        }
         navArrived.classList.remove('hide');
         navArrived.classList.add('show');
-        compassArrow.style.transform = 'rotate(0deg)';
-        compassArrow.textContent = '✅';
       } else {
         navDistance.textContent = dist < 50 ? Math.round(dist) + ' ft' : (dist / 5280).toFixed(2) + ' mi';
         navDirection.textContent = 'Walk ' + compassDirection(bearing);
@@ -1291,8 +1300,23 @@
       
       showToast('Uploading photo...');
       
-      // Capture GPS + compass heading at time of photo
-      const capturedNav = await captureGPSAndHeading();
+      // Capture GPS + compass heading at time of photo (non-blocking, runs in background)
+      captureGPSAndHeading().then(capturedNav => {
+        if (capturedNav.gps) {
+          showToast('GPS location captured for navigation');
+          // Update the photo with GPS data
+          if (photoGallery.length > 0) {
+            const lastPhoto = photoGallery[photoGallery.length - 1];
+            lastPhoto.gps = capturedNav.gps;
+            lastPhoto.heading = capturedNav.heading;
+            savePhotoGallery();
+            syncPhotoToGallery(lastPhoto);
+            updateNavigateBtnVisibility();
+          }
+        } else {
+          showToast('Note: GPS not captured — navigation won\'t be available for this photo');
+        }
+      });
       
       let url;
       try {
@@ -1309,7 +1333,7 @@
       
       // Add to photo gallery
       const photoId = Date.now().toString(36) + Math.random().toString(36).slice(2,6);
-      const newPhoto = { id: photoId, url, name: 'Photo ' + (photoGallery.length + 1), pins: [], created_at: Date.now(), gps: capturedNav.gps, heading: capturedNav.heading };
+      const newPhoto = { id: photoId, url, name: 'Photo ' + (photoGallery.length + 1), pins: [], created_at: Date.now() };
       photoGallery.push(newPhoto);
       savePhotoGallery();
       

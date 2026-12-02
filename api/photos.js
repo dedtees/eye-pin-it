@@ -45,7 +45,8 @@ module.exports = async (req, res) => {
     if (method === 'GET') {
       const galleries = await readJson();
       const result = galleries.map(g => ({
-        id: g.id, url: g.photo_url, name: g.photo_name, pins: g.pins || []
+        id: g.id, url: g.photo_url, name: g.photo_name, pins: g.pins || [],
+        gps: g.gps || null, heading: g.heading || null
       }));
       return res.status(200).json(result);
     }
@@ -56,7 +57,8 @@ module.exports = async (req, res) => {
       const entry = {
         id: data.id, room_id: roomId, photo_url: data.url,
         photo_name: data.name || 'Photo', pins: data.pins || [],
-        created_at: data.created_at || Date.now()
+        created_at: data.created_at || Date.now(),
+        gps: data.gps || null, heading: data.heading || null
       };
       const idx = galleries.findIndex(g => g.id === entry.id);
       if (idx >= 0) galleries[idx] = entry;
